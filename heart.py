@@ -1,4 +1,3 @@
-
 import pygame
 import turtle
 import math
@@ -74,12 +73,27 @@ def normalize(v):
     return tuple(x / max(length, 0.0001) for x in v)
 
 
-def rotate(x, y, z, ax, ay, az):
-    y, z = Vector(y, z).rotate(math.degrees(ax))
-    z, x = Vector(z, x).rotate(math.degrees(ay))
-    x, y = Vector(x, y).rotate(math.degrees(az))
+def get_rot_trig(ax, ay, az):
+    return (
+        math.cos(ax), math.sin(ax),
+        math.cos(ay), math.sin(ay),
+        math.cos(az), math.sin(az)
+    )
 
-    return x, y, z
+
+def rotate_fast(x, y, z, trig):
+    cx, sx, cy, sy, cz, sz = trig
+
+    y1 = y * cx - z * sx
+    z1 = y * sx + z * cx
+
+    z2 = z1 * cy - x * sy
+    x2 = z1 * sy + x * cy
+
+    x3 = x2 * cz - y1 * sz
+    y3 = x2 * sz + y1 * cz
+
+    return x3, y3, z2
 
 
 # -------------------- Anatomical Geometry --------------------
@@ -552,65 +566,71 @@ def project(x, y, z):
     return px, py, perspective
 
 
-# -------------------- Cardiac Pulse --------------------
+# -------------------- Smooth Cardiac Pulse --------------------
 
 BPM = 72
 
 
+def smooth_beat_curve(phase, peak, rise_width, fall_width):
+    # Wrapped distance in [-0.5, 0.5] prevents any jump at phase 0/1
+    d = ((phase - peak + 0.5) % 1.0) - 0.5
+    width = rise_width if d < 0 else fall_width
+    return math.exp(-((d / width) ** 2))
+
+
 def cardiac_pulse(time):
+    phase = (time * BPM / 60.0) % 1.0
 
-    phase = (time * BPM / 60) % 1
+    # Atria contract gently just before the ventricles
+    atrial = smooth_beat_curve(phase, 0.14, 0.075, 0.13)
 
-    systole = math.exp(
-        -((phase - 0.20) / 0.09) ** 2
+    # Ventricles: smooth systolic squeeze + soft diastolic relaxation + gentle dicrotic wave
+    ventricular = (
+        smooth_beat_curve(phase, 0.27, 0.085, 0.17)
+        + 0.24 * smooth_beat_curve(phase, 0.48, 0.085, 0.16)
     )
 
-    second_pulse = 0.35 * math.exp(
-        -((phase - 0.40) / 0.07) ** 2
-    )
+    # Vessels gently expand slightly after ventricular ejection
+    vessel_recoil = smooth_beat_curve(phase, 0.35, 0.095, 0.20)
 
-    return systole + second_pulse
+    return ventricular, atrial, vessel_recoil
 
 
 # -------------------- Render Anatomical Heart --------------------
 
-def calculate_heart(time):
+def calculate_heart(time, v_pulse, a_pulse, ves_pulse):
 
     scene = []
-
-    pulse = cardiac_pulse(time)
 
     ax = 0.10 + math.sin(time * 0.2) * 0.08
     ay = time * 0.30
     az = -0.10
 
+    trig = get_rot_trig(ax, ay, az)
     light = normalize((-0.45, 0.65, 1))
+
+    v_contraction = 1 - v_pulse * 0.062
+    a_contraction = 1 - a_pulse * 0.032
+    ves_expansion = 1 + ves_pulse * 0.014
+    y_contraction = 1 - v_pulse * 0.022
 
     for position, normal, digit, phase, part, shade in heart_points:
 
         x, y, z = position
 
         if part == "ventricle":
-            contraction = 1 - pulse * 0.065
-
+            contraction = v_contraction
         elif part == "atrium":
-            contraction = 1 - pulse * 0.025
-
+            contraction = a_contraction
         else:
-            contraction = 1 - pulse * 0.008
+            contraction = ves_expansion
 
         x *= contraction
         z *= contraction
+        y *= y_contraction
 
-        y *= 1 - pulse * 0.025
-
-        rx, ry, rz = rotate(
-            x, y, z, ax, ay, az
-        )
-
-        nx, ny, nz = rotate(
-            *normal, ax, ay, az
-        )
+        rx, ry, rz = rotate_fast(x, y, z, trig)
+        nx, ny, nz = rotate_fast(normal[0], normal[1], normal[2], trig)
 
         # Hide back-facing surface digits
         if nz < -0.15:
@@ -635,7 +655,7 @@ def calculate_heart(time):
             40 + lighting * 185 + shimmer * 25
         ) * shade
 
-        brightness += pulse * 18
+        brightness += v_pulse * 18
 
         size = 10.5 * perspective
 
@@ -662,14 +682,18 @@ def calculate_orbits(time):
 
     scene = []
 
-    for x, y, z, digit, ring in orbits:
-
-        rx, ry, rz = rotate(
-            x, y, z,
+    ring_trigs = [
+        get_rot_trig(
             0.30 + ring * 0.12,
             time * 0.10,
             -0.35 + ring * 0.18
         )
+        for ring in range(3)
+    ]
+
+    for x, y, z, digit, ring in orbits:
+
+        rx, ry, rz = rotate_fast(x, y, z, ring_trigs[ring])
 
         px, py, perspective = project(
             rx, ry, rz
@@ -759,7 +783,10 @@ paused = False
 fullscreen = False
 show_orbits = True
 
-time = 0
+time = 0.0
+smooth_v = 0.0
+smooth_a = 0.0
+smooth_ves = 0.0
 
 while running:
 
@@ -779,7 +806,8 @@ while running:
                 paused = not paused
 
             elif event.key == pygame.K_r:
-                time = 0
+                time = 0.0
+                smooth_v = smooth_a = smooth_ves = 0.0
 
             elif event.key == pygame.K_o:
                 show_orbits = not show_orbits
@@ -806,12 +834,17 @@ while running:
 
     if not paused:
         time += dt
+        target_v, target_a, target_ves = cardiac_pulse(time)
+        blend = 1.0 - math.exp(-dt * 14.0)
+        smooth_v += (target_v - smooth_v) * blend
+        smooth_a += (target_a - smooth_a) * blend
+        smooth_ves += (target_ves - smooth_ves) * blend
 
     screen.blit(background, (0, 0))
 
     draw_stars(time)
 
-    scene = calculate_heart(time)
+    scene = calculate_heart(time, smooth_v, smooth_a, smooth_ves)
 
     if show_orbits:
         scene.extend(calculate_orbits(time))
