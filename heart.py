@@ -1,782 +1,1150 @@
 import pygame
-import turtle
+import numpy as np
 import math
 import random
 
 pygame.init()
 
+# ============================================================
+#                    WINDOW CONFIGURATION
+# ============================================================
+
 WIDTH, HEIGHT = 1200, 850
 FPS = 60
 
 screen = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("CARDIAC — Anatomy of Life")
+
+pygame.display.set_caption(
+    "CARDIAC — Anatomy of Life"
+)
 
 clock = pygame.time.Clock()
-Vector = turtle.Vec2D
+
+CX = WIDTH // 2
+CY = 410
+
 TAU = math.tau
 
-CX, CY = WIDTH // 2, HEIGHT // 2 + 25
+sin = math.sin
+cos = math.cos
+
+BPM = 72
 
 random.seed(42)
 
-# -------------------- Binary Glyphs --------------------
-
-glyphs = {}
-
-for size in range(8, 19):
-    font = pygame.font.SysFont("consolas", size)
-
-    for brightness in range(15, 256, 15):
-        for digit in ("0", "1"):
-            glyphs[digit, size, brightness] = font.render(
-                digit, True, (brightness,) * 3
-            )
+rng = random.Random(42)
 
 
-def draw_digit(digit, x, y, size, brightness):
-    size = max(8, min(18, int(size)))
-    brightness = max(
-        15, min(255, int(brightness / 15) * 15)
-    )
-
-    image = glyphs[digit, size, brightness]
-
-    screen.blit(
-        image,
-        (
-            int(x - image.get_width() / 2),
-            int(y - image.get_height() / 2)
-        )
-    )
-
-
-# -------------------- Vector Mathematics --------------------
-
-def add(a, b):
-    return tuple(x + y for x, y in zip(a, b))
-
-
-def multiply(v, s):
-    return tuple(x * s for x in v)
-
-
-def cross(a, b):
-    return (
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0]
-    )
-
+# ============================================================
+#                     VECTOR MATHEMATICS
+# ============================================================
 
 def normalize(v):
-    length = math.sqrt(sum(x * x for x in v))
-    return tuple(x / max(length, 0.0001) for x in v)
 
-
-def get_rot_trig(ax, ay, az):
-    return (
-        math.cos(ax), math.sin(ax),
-        math.cos(ay), math.sin(ay),
-        math.cos(az), math.sin(az)
+    return v / np.maximum(
+        np.linalg.norm(
+            v,
+            axis=-1,
+            keepdims=True
+        ),
+        1e-9
     )
 
 
-def rotate_fast(x, y, z, trig):
-    cx, sx, cy, sy, cz, sz = trig
+def rotation(angle):
 
-    y1 = y * cx - z * sx
-    z1 = y * sx + z * cx
-
-    z2 = z1 * cy - x * sy
-    x2 = z1 * sy + x * cy
-
-    x3 = x2 * cz - y1 * sz
-    y3 = x2 * sz + y1 * cz
-
-    return x3, y3, z2
+    return np.array([
+        [cos(angle), sin(angle), 0],
+        [-sin(angle), cos(angle), 0],
+        [0, 0, 1]
+    ])
 
 
-# -------------------- Anatomical Geometry --------------------
+def pulse(t, peak, width):
 
-heart_points = []
-chambers = []
-
-
-def add_point(position, normal, part, shade=1):
-    heart_points.append((
-        position,
-        normalize(normal),
-        random.choice(("0", "1")),
-        random.uniform(0, TAU),
-        part,
-        shade
-    ))
-
-
-def ellipsoid(center, radii, count, part, tilt=0):
-    chambers.append((center, radii, tilt, part))
-
-    for i in range(count):
-
-        y = 1 - 2 * (i + 0.5) / count
-        radius = math.sqrt(1 - y * y)
-        theta = i * 2.399963
-
-        ux = radius * math.cos(theta)
-        uy = y
-        uz = radius * math.sin(theta)
-
-        x = ux * radii[0]
-        y = uy * radii[1]
-        z = uz * radii[2]
-
-        # Irregular organic surface
-        deformation = (
-            1
-            + 0.025 * math.sin(theta * 3)
-            * math.cos(uy * 7)
-        )
-
-        x *= deformation
-        y *= deformation
-        z *= deformation
-
-        x, y = Vector(x, y).rotate(tilt)
-
-        position = add(center, (x, y, z))
-
-        nx = ux / radii[0]
-        ny = uy / radii[1]
-        nz = uz / radii[2]
-
-        nx, ny = Vector(nx, ny).rotate(tilt)
-
-        add_point(
-            position,
-            (nx, ny, nz),
-            part
-        )
-
-
-# Left ventricle
-ellipsoid(
-    (0.28, -0.42, 0.02),
-    (0.72, 1.18, 0.62),
-    1900,
-    "ventricle",
-    -20
-)
-
-# Right ventricle
-ellipsoid(
-    (-0.38, -0.18, 0.30),
-    (0.65, 0.94, 0.50),
-    1300,
-    "ventricle",
-    15
-)
-
-# Right atrium
-ellipsoid(
-    (-0.60, 0.64, -0.03),
-    (0.46, 0.53, 0.47),
-    700,
-    "atrium",
-    10
-)
-
-# Left atrium
-ellipsoid(
-    (0.48, 0.67, -0.25),
-    (0.48, 0.48, 0.43),
-    650,
-    "atrium",
-    -10
-)
-
-# Atrial appendages
-ellipsoid(
-    (-0.84, 0.75, 0.30),
-    (0.25, 0.32, 0.25),
-    280,
-    "atrium",
-    25
-)
-
-ellipsoid(
-    (0.68, 0.80, 0.22),
-    (0.25, 0.28, 0.23),
-    280,
-    "atrium",
-    -25
-)
-
-
-# Remove surfaces hidden inside other chambers
-def inside_chamber(point, chamber):
-    center, radii, tilt, part = chamber
-
-    x = point[0] - center[0]
-    y = point[1] - center[1]
-    z = point[2] - center[2]
-
-    x, y = Vector(x, y).rotate(-tilt)
-
-    value = (
-        (x / radii[0]) ** 2
-        + (y / radii[1]) ** 2
-        + (z / radii[2]) ** 2
+    return np.exp(
+        -(
+            ((t - peak + 0.5) % 1 - 0.5)
+            / width
+        ) ** 2
     )
 
-    return value < 0.90
+
+def mix(a, b, t):
+
+    t = max(0, min(1, t))
+
+    return tuple(
+        int(x + (y - x) * t)
+        for x, y in zip(a, b)
+    )
 
 
-heart_points = [
-    point for point in heart_points
-    if not any(
-        inside_chamber(point[0], chamber)
-        for chamber in chambers
+# ============================================================
+#                     POINT CLOUD STORAGE
+# ============================================================
+
+cloud = []
+
+
+def add_points(position, normal, kind, path):
+
+    cloud.append(
+        np.column_stack(
+            (
+                position,
+                normal,
+                np.full(len(position), kind),
+                path
+            )
+        )
+    )
+
+
+# ============================================================
+#                     HEART CHAMBERS
+# ============================================================
+
+# Format:
+# Centre, radii, tilt, material type
+
+chambers = [
+
+    # Left ventricle
+    (
+        (0.25, -0.43, 0.00),
+        (0.72, 1.18, 0.63),
+        21,
+        0
+    ),
+
+    # Right ventricle
+    (
+        (-0.35, -0.17, 0.27),
+        (0.65, 0.94, 0.51),
+        -18,
+        0
+    ),
+
+    # Right atrium
+    (
+        (-0.64, 0.61, -0.04),
+        (0.46, 0.53, 0.48),
+        10,
+        1
+    ),
+
+    # Left atrium
+    (
+        (0.48, 0.66, -0.23),
+        (0.48, 0.48, 0.44),
+        -10,
+        1
+    ),
+
+    # Right atrial appendage
+    (
+        (-0.82, 0.76, 0.32),
+        (0.25, 0.32, 0.24),
+        20,
+        1
+    ),
+
+    # Left atrial appendage
+    (
+        (0.68, 0.76, 0.25),
+        (0.25, 0.28, 0.23),
+        -25,
+        1
     )
 ]
 
 
-# -------------------- Blood Vessel Geometry --------------------
+# ============================================================
+#                 FIBONACCI SURFACE GENERATION
+# ============================================================
 
-def bezier(a, b, c, d, t):
+for center, radii, angle, kind in chambers:
+
+    count = int(
+        10500 * radii[0] * radii[1]
+    )
+
+    i = np.arange(count)
+
+    y = 1 - 2 * (i + 0.5) / count
+
+    radius = np.sqrt(1 - y * y)
+
+    theta = i * 2.39996323
+
+    vectors = np.column_stack(
+        (
+            radius * np.cos(theta),
+            y,
+            radius * np.sin(theta)
+        )
+    )
+
+    R = rotation(math.radians(angle))
+
+    position = (vectors * radii) @ R + center
+
+    normal = normalize(vectors / radii) @ R
+
+    # Remove points hidden inside other chambers
+
+    visible = np.ones(
+        count,
+        dtype=bool
+    )
+
+    for c, r, tilt, _ in chambers:
+
+        local = (
+            (position - c)
+            @ rotation(math.radians(-tilt))
+        ) / r
+
+        visible &= (
+            (local * local).sum(axis=1) > 0.995
+        )
+
+    add_points(
+        position[visible],
+        normal[visible],
+        kind,
+        (1 - y[visible]) / 2
+    )
+
+
+# ============================================================
+#                  BLOOD VESSEL GENERATOR
+# ============================================================
+
+def vessel(kind, radius, a, b, c, d):
+
+    t = np.linspace(
+        0, 1, 65
+    )[:, None]
+
     u = 1 - t
 
-    return tuple(
-        u**3 * a[i]
-        + 3 * u*u*t * b[i]
-        + 3 * u*t*t * c[i]
-        + t**3 * d[i]
-        for i in range(3)
+    # Cubic Bezier curve
+
+    position = (
+        u**3 * a
+        + 3 * u * u * t * b
+        + 3 * u * t * t * c
+        + t**3 * d
+    )
+
+    tangent = normalize(
+        np.gradient(position, axis=0)
+    )
+
+    left = normalize(
+        np.cross(tangent, [0, 0, 1])
+    )
+
+    up = np.cross(
+        tangent,
+        left
+    )
+
+    ring_steps = max(
+        7,
+        int(145 * radius)
+    )
+
+    for angle in np.linspace(
+        0,
+        TAU,
+        ring_steps,
+        endpoint=False
+    ):
+
+        normal = (
+            left * cos(angle)
+            + up * sin(angle)
+        )
+
+        taper = 0.72 if kind == 4 else 0.14
+
+        points = (
+            position
+            + normal
+            * radius
+            * (1 - t * taper)
+        )
+
+        add_points(
+            points,
+            normal,
+            kind,
+            t[:, 0]
+        )
+
+
+# ============================================================
+#                         AORTA
+# ============================================================
+
+vessel(
+    2,
+    0.26,
+
+    (0.10, 0.45, 0.00),
+    (0.00, 1.98, 0.00),
+    (1.17, 2.04, -0.20),
+    (0.85, 0.61, -0.55)
+)
+
+
+# Aortic arch branches
+
+for x, end, height in [
+
+    (0.19, -0.29, 2.09),
+    (0.45, 0.41, 2.20),
+    (0.70, 1.13, 2.03)
+
+]:
+
+    vessel(
+        2,
+        0.11,
+
+        (x, 1.48, -0.13),
+        (x, 1.74, -0.14),
+        (end, 1.90, -0.15),
+        (end, height, -0.18)
     )
 
 
-def vessel(a, b, c, d, radius,
-           length_steps=40, ring_steps=22,
-           taper=0.15, shade=1):
-
-    for i in range(length_steps + 1):
-
-        t = i / length_steps
-
-        center = bezier(a, b, c, d, t)
-
-        before = bezier(
-            a, b, c, d, max(0, t - 0.001)
-        )
-
-        after = bezier(
-            a, b, c, d, min(1, t + 0.001)
-        )
-
-        tangent = normalize(tuple(
-            after[j] - before[j]
-            for j in range(3)
-        ))
-
-        reference = (0, 0, 1)
-
-        if abs(tangent[2]) > 0.95:
-            reference = (1, 0, 0)
-
-        u = normalize(cross(tangent, reference))
-        v = normalize(cross(tangent, u))
-
-        r = radius * (1 - taper * t)
-
-        for j in range(ring_steps):
-
-            angle = j / ring_steps * TAU
-
-            normal = add(
-                multiply(u, math.cos(angle)),
-                multiply(v, math.sin(angle))
-            )
-
-            position = add(
-                center,
-                multiply(normal, r)
-            )
-
-            add_point(
-                position,
-                normal,
-                "vessel",
-                shade
-            )
-
-
-# -------------------- Aorta --------------------
+# ============================================================
+#                     PULMONARY ARTERY
+# ============================================================
 
 vessel(
-    (0.10, 0.48, -0.04),
-    (0.05, 1.95, -0.10),
-    (1.12, 2.02, -0.18),
-    (0.85, 0.65, -0.55),
-    0.27,
-    65, 26
-)
+    3,
+    0.22,
 
-# Brachiocephalic artery
-vessel(
-    (0.18, 1.43, -0.10),
-    (0.10, 1.78, -0.08),
-    (-0.12, 1.95, -0.08),
-    (-0.30, 2.12, -0.08),
-    0.13,
-    25, 15
-)
-
-# Left common carotid artery
-vessel(
-    (0.43, 1.62, -0.14),
-    (0.40, 1.83, -0.14),
-    (0.43, 2.00, -0.14),
-    (0.40, 2.20, -0.14),
-    0.10,
-    25, 14
-)
-
-# Left subclavian artery
-vessel(
-    (0.70, 1.54, -0.20),
-    (0.85, 1.75, -0.20),
-    (1.00, 1.90, -0.20),
-    (1.15, 2.02, -0.20),
-    0.10,
-    25, 14
-)
-
-
-# -------------------- Pulmonary Artery --------------------
-
-vessel(
-    (-0.22, 0.30, 0.42),
-    (-0.25, 0.95, 0.58),
+    (-0.23, 0.31, 0.42),
+    (-0.26, 0.94, 0.58),
     (0.02, 1.45, 0.42),
-    (0.25, 1.40, 0.12),
-    0.23,
-    42, 24
-)
-
-# Left pulmonary artery
-vessel(
-    (0.18, 1.38, 0.15),
-    (0.48, 1.48, 0.12),
-    (0.80, 1.36, -0.10),
-    (1.10, 1.27, -0.30),
-    0.17,
-    30, 20
-)
-
-# Right pulmonary artery
-vessel(
-    (-0.12, 1.27, 0.25),
-    (-0.42, 1.45, 0.08),
-    (-0.80, 1.28, -0.10),
-    (-1.10, 1.17, -0.25),
-    0.17,
-    30, 20
+    (0.25, 1.40, 0.12)
 )
 
 
-# -------------------- Vena Cava --------------------
+# ============================================================
+#                       VENA CAVA
+# ============================================================
+
+# Superior vena cava
 
 vessel(
+    3,
+    0.22,
+
     (-0.65, 0.65, -0.10),
-    (-0.78, 1.05, -0.14),
+    (-0.78, 1.00, -0.14),
     (-0.78, 1.55, -0.16),
-    (-0.73, 1.85, -0.16),
-    0.23,
-    38, 22,
-    0.05
+    (-0.73, 1.88, -0.16)
 )
+
+
+# Inferior vena cava
 
 vessel(
+    3,
+    0.18,
+
     (-0.60, 0.30, -0.20),
-    (-0.70, -0.05, -0.40),
+    (-0.70, 0.00, -0.40),
     (-0.65, -0.45, -0.48),
-    (-0.60, -0.85, -0.50),
-    0.19,
-    30, 20
+    (-0.60, -0.85, -0.50)
 )
 
 
-# -------------------- Pulmonary Veins --------------------
+# ============================================================
+#                  PULMONARY BLOOD VESSELS
+# ============================================================
 
 for side in [-1, 1]:
-    for offset in [0, 0.28]:
+
+    vessel(
+        3,
+        0.16,
+
+        (0.00, 1.30, 0.27),
+        (0.40 * side, 1.50, 0.12),
+        (0.80 * side, 1.35, -0.10),
+        (1.16 * side, 1.20, -0.30)
+    )
+
+    for y in [0.43, 0.72]:
 
         vessel(
-            (side * 0.40, 0.65 - offset, -0.35),
-            (side * 0.65, 0.72 - offset, -0.55),
-            (side * 0.95, 0.78 - offset, -0.60),
-            (side * 1.15, 0.80 - offset, -0.65),
+            2,
             0.12,
-            25, 14
+
+            (0.40 * side, y, -0.35),
+            (0.62 * side, y, -0.50),
+            (0.94 * side, y, -0.60),
+            (1.18 * side, y + 0.12, -0.62)
         )
 
 
-# -------------------- Coronary Blood Vessels --------------------
+# ============================================================
+#                   CORONARY BLOOD VESSELS
+# ============================================================
 
 vessel(
-    (0.02, 0.70, 0.55),
-    (-0.12, 0.12, 0.82),
-    (0.12, -0.80, 0.63),
-    (0.48, -1.48, 0.20),
-    0.055,
-    75, 10,
-    0.65,
-    1.25
-)
-
-vessel(
-    (-0.06, 0.30, 0.70),
-    (-0.40, 0.20, 0.82),
-    (-0.65, -0.20, 0.65),
-    (-0.78, -0.50, 0.35),
-    0.04,
-    40, 9,
-    0.70,
-    1.25
-)
-
-vessel(
-    (0.10, -0.35, 0.72),
-    (0.42, -0.30, 0.65),
-    (0.70, -0.55, 0.48),
-    (0.80, -0.80, 0.22),
-    0.035,
-    40, 9,
-    0.70,
-    1.25
-)
-
-vessel(
-    (0.05, 0.58, 0.55),
-    (0.48, 0.62, 0.58),
-    (0.90, 0.20, 0.25),
-    (0.85, -0.35, -0.15),
+    4,
     0.045,
-    45, 9,
-    0.60,
-    1.25
+
+    (0.00, 0.64, 0.66),
+    (-0.12, 0.10, 0.91),
+    (0.12, -0.80, 0.72),
+    (0.55, -1.45, 0.19)
 )
 
 
-# -------------------- Celestial Space --------------------
+vessel(
+    4,
+    0.032,
 
-background = pygame.Surface((WIDTH, HEIGHT))
-background.fill((0, 0, 0))
+    (0.00, 0.31, 0.76),
+    (-0.40, 0.20, 0.90),
+    (-0.70, -0.16, 0.72),
+    (-0.84, -0.48, 0.49)
+)
 
-for _ in range(6000):
 
-    x = random.randrange(WIDTH)
-    y = random.randrange(HEIGHT)
+vessel(
+    4,
+    0.032,
 
-    brightness = random.randint(5, 32)
+    (0.08, -0.35, 0.75),
+    (0.42, -0.29, 0.69),
+    (0.71, -0.55, 0.58),
+    (0.86, -0.80, 0.31)
+)
 
-    background.set_at(
-        (x, y),
-        (brightness,) * 3
+
+vessel(
+    4,
+    0.035,
+
+    (0.00, 0.58, 0.64),
+    (0.48, 0.63, 0.63),
+    (0.92, 0.20, 0.35),
+    (0.91, -0.31, 0.00)
+)
+
+
+# ============================================================
+#                  FINAL HEART DATA
+# ============================================================
+
+data = np.vstack(cloud)
+
+positions = data[:, :3]
+
+normals = data[:, 3:6]
+
+kinds = data[:, 6].astype(int)
+
+paths = data[:, 7]
+
+digits = np.random.default_rng(7).integers(
+    0,
+    2,
+    len(data)
+)
+
+
+# ============================================================
+#                     COLOUR PALETTE
+# ============================================================
+
+colors = [
+
+    # Ventricles
+    (255, 46, 87),
+
+    # Atria
+    (255, 98, 125),
+
+    # Arteries
+    (255, 60, 55),
+
+    # Pulmonary vessels
+    (48, 184, 255),
+
+    # Coronary vessels
+    (255, 180, 75)
+]
+
+
+# ============================================================
+#                  BINARY GLYPH GENERATION
+# ============================================================
+
+glyphs = {}
+
+for kind, color in enumerate(colors):
+
+    for brightness in range(16):
+
+        font = pygame.font.SysFont(
+            "consolas",
+            10 + brightness // 4,
+            bold=True
+        )
+
+        rgb = [
+
+            min(
+                255,
+
+                int(
+                    channel
+                    * (0.24 + brightness * 0.065)
+                    + max(0, brightness - 11) * 29
+                )
+            )
+
+            for channel in color
+        ]
+
+        for digit in range(2):
+
+            glyphs[kind, brightness, digit] = (
+                font.render(
+                    str(digit),
+                    True,
+                    rgb
+                ).convert_alpha()
+            )
+
+
+# ============================================================
+#                       TYPOGRAPHY
+# ============================================================
+
+def create_text(text, size, color):
+
+    font = pygame.font.SysFont(
+        "consolas",
+        size
     )
 
+    return font.render(
+        text,
+        True,
+        color
+    )
+
+
+def draw_centered(image, y):
+
+    rect = image.get_rect(
+        center=(CX, y)
+    )
+
+    screen.blit(image, rect)
+
+
+title = create_text(
+    "C A R D I A C",
+    33,
+    (244, 233, 237)
+)
+
+subtitle = create_text(
+    "A N A T O M Y   O F   L I F E",
+    13,
+    (141, 160, 189)
+)
+
+footer = create_text(
+    f"{BPM} BPM   /   SIMULATED ECG",
+    16,
+    (136, 186, 205)
+)
+
+
+# ============================================================
+#                  CINEMATIC BACKGROUND
+# ============================================================
+
+background = pygame.Surface(
+    (WIDTH, HEIGHT)
+)
+
+background.fill(
+    (3, 6, 16)
+)
+
+
+# Radial atmospheric lighting
+
+for radius in range(540, 0, -3):
+
+    intensity = (
+        1 - radius / 540
+    ) ** 2
+
+    color = (
+
+        3 + int(36 * intensity),
+        6 + int(5 * intensity),
+        16 + int(22 * intensity)
+    )
+
+    pygame.draw.circle(
+        background,
+        color,
+        (CX, CY),
+        radius
+    )
+
+
+# ============================================================
+#                   HOLOGRAPHIC RINGS
+# ============================================================
+
+for radius in [302, 310]:
+
+    pygame.draw.circle(
+        background,
+        (29, 33, 54),
+        (CX, CY),
+        radius,
+        1
+    )
+
+
+for i in range(120):
+
+    angle = TAU * i / 120
+
+    def mark(radius):
+
+        return (
+            CX + radius * cos(angle),
+            CY + radius * sin(angle)
+        )
+
+    length = 320 if i % 5 == 0 else 314
+
+    pygame.draw.aaline(
+        background,
+        (56, 62, 86),
+        mark(310),
+        mark(length)
+    )
+
+
+# ============================================================
+#                    BACKGROUND PARTICLES
+# ============================================================
 
 stars = [
+
     (
-        random.uniform(0, WIDTH),
-        random.uniform(0, HEIGHT),
-        random.uniform(0, TAU),
-        random.uniform(0.5, 2)
+        rng.randrange(WIDTH),
+        rng.randrange(HEIGHT),
+        rng.random() * TAU
     )
-    for _ in range(230)
+
+    for _ in range(320)
 ]
 
 
 def draw_stars(time):
 
-    for x, y, phase, size in stars:
+    for x, y, phase in stars:
 
-        pulse = 0.5 + 0.5 * math.sin(
-            time * 0.8 + phase
+        brightness = int(
+            55 + 34 * sin(time + phase)
         )
 
-        brightness = int(40 + pulse * 160)
-
-        px = (x + time * 2) % WIDTH
-
-        pygame.draw.circle(
-            screen,
-            (brightness,) * 3,
-            (int(px), int(y)),
-            max(1, int(size))
+        screen.set_at(
+            (x, y),
+            (
+                brightness,
+                brightness,
+                brightness + 32
+            )
         )
 
-        if size > 1.85 and pulse > 0.8:
 
-            pygame.draw.aaline(
-                screen,
-                (brightness,) * 3,
-                (px - 4, y),
-                (px + 4, y)
+# ============================================================
+#                    ORBITAL PARTICLES
+# ============================================================
+
+def draw_orbits(surface, time):
+
+    for direction in [-1, 1]:
+
+        for i in range(210):
+
+            angle = (
+                TAU * i / 210
+                + direction * time * 0.25
             )
 
-            pygame.draw.aaline(
-                screen,
-                (brightness,) * 3,
-                (px, y - 4),
-                (px, y + 4)
+            x = (
+                CX + 386 * cos(angle)
+            )
+
+            y = (
+                CY
+                + 81 * sin(angle)
+                + direction * 102 * cos(angle)
+            )
+
+            brightness = int(
+
+                42
+                + 100
+                * max(
+                    0,
+                    cos(angle - time * direction)
+                ) ** 12
+            )
+
+            color = (
+
+                brightness // 2,
+                brightness,
+                brightness + 35
+            )
+
+            pygame.draw.circle(
+                surface,
+                color,
+                (int(x), int(y)),
+                1
             )
 
 
-# -------------------- Orbital Binary Rings --------------------
+# ============================================================
+#                    CARDIAC MOVEMENT
+# ============================================================
 
-orbits = []
+def calculate_heart(time, yaw):
 
-for ring in range(3):
+    beat = time * BPM / 60
 
-    for i in range(180):
+    # Ventricular contraction
 
-        angle = i / 180 * TAU
-        radius = 2.05 + ring * 0.22
-
-        orbits.append((
-            radius * math.cos(angle),
-            0,
-            radius * math.sin(angle),
-            random.choice(("0", "1")),
-            ring
-        ))
-
-
-# -------------------- Perspective Projection --------------------
-
-def project(x, y, z):
-
-    perspective = 6 / (6 - z)
-
-    scale = 172
-
-    px = CX + x * scale * perspective
-    py = CY - (y - 0.25) * scale * perspective
-
-    return px, py, perspective
-
-
-# -------------------- Smooth Cardiac Pulse --------------------
-
-BPM = 72
-
-
-def smooth_beat_curve(phase, peak, rise_width, fall_width):
-    # Wrapped distance in [-0.5, 0.5] prevents any jump at phase 0/1
-    d = ((phase - peak + 0.5) % 1.0) - 0.5
-    width = rise_width if d < 0 else fall_width
-    return math.exp(-((d / width) ** 2))
-
-
-def cardiac_pulse(time):
-    phase = (time * BPM / 60.0) % 1.0
-
-    # Atria contract gently just before the ventricles
-    atrial = smooth_beat_curve(phase, 0.14, 0.075, 0.13)
-
-    # Ventricles: smooth systolic squeeze + soft diastolic relaxation + gentle dicrotic wave
-    ventricular = (
-        smooth_beat_curve(phase, 0.27, 0.085, 0.17)
-        + 0.24 * smooth_beat_curve(phase, 0.48, 0.085, 0.16)
+    ventricular = pulse(
+        beat,
+        0.36,
+        0.125
     )
 
-    # Vessels gently expand slightly after ventricular ejection
-    vessel_recoil = smooth_beat_curve(phase, 0.35, 0.095, 0.20)
+    # Atrial contraction
 
-    return ventricular, atrial, vessel_recoil
+    atrial = pulse(
+        beat,
+        0.12,
+        0.078
+    )
 
+    p = positions.copy()
 
-# -------------------- Render Anatomical Heart --------------------
+    contraction = np.choose(
 
-def calculate_heart(time, v_pulse, a_pulse, ves_pulse):
+        kinds,
 
-    scene = []
-
-    ax = 0.10 + math.sin(time * 0.2) * 0.08
-    ay = time * 0.30
-    az = -0.10
-
-    trig = get_rot_trig(ax, ay, az)
-    light = normalize((-0.45, 0.65, 1))
-
-    v_contraction = 1 - v_pulse * 0.062
-    a_contraction = 1 - a_pulse * 0.032
-    ves_expansion = 1 + ves_pulse * 0.014
-    y_contraction = 1 - v_pulse * 0.022
-
-    for position, normal, digit, phase, part, shade in heart_points:
-
-        x, y, z = position
-
-        if part == "ventricle":
-            contraction = v_contraction
-        elif part == "atrium":
-            contraction = a_contraction
-        else:
-            contraction = ves_expansion
-
-        x *= contraction
-        z *= contraction
-        y *= y_contraction
-
-        rx, ry, rz = rotate_fast(x, y, z, trig)
-        nx, ny, nz = rotate_fast(normal[0], normal[1], normal[2], trig)
-
-        # Hide back-facing surface digits
-        if nz < -0.15:
-            continue
-
-        px, py, perspective = project(
-            rx, ry, rz
-        )
-
-        lighting = max(
+        [
+            ventricular,
+            atrial,
             0,
-            nx * light[0]
-            + ny * light[1]
-            + nz * light[2]
+            0,
+            ventricular
+        ]
+    )
+
+    # Width contraction
+
+    p[:, 0] *= (
+        1 - 0.095 * contraction
+    )
+
+    # Depth contraction
+
+    p[:, 2] *= (
+        1 - 0.075 * contraction
+    )
+
+    # Longitudinal contraction
+
+    p[:, 1] += (
+
+        0.09
+        * contraction
+        * (0.5 - p[:, 1])
+    )
+
+    # Travelling pressure wave
+
+    wave = pulse(
+        beat - paths * 0.31,
+        0.39,
+        0.095
+    )
+
+    expansion = (
+
+        0.014
+        * wave
+        * (kinds >= 2)
+    )
+
+    p += normals * expansion[:, None]
+
+    # Gentle automatic rotation
+
+    angle = yaw + 0.42 * sin(0.58 * time)
+
+    R = np.array([
+
+        [cos(angle), 0, -sin(angle)],
+        [0, 1, 0],
+        [sin(angle), 0, cos(angle)]
+    ])
+
+    p = p @ R
+
+    n = normals @ R
+
+    # Perspective projection
+
+    scale = 147 / (
+        1 - p[:, 2] * 0.095
+    )
+
+    X = (
+        CX + p[:, 0] * scale
+    )
+
+    Y = (
+
+        458
+        - p[:, 1] * scale
+        + 3 * sin(time)
+    )
+
+    # Directional lighting
+
+    light = n @ np.array(
+        [-0.49, 0.56, 0.66]
+    )
+
+    # Diffuse lighting and rim lighting
+
+    brightness = (
+
+        3
+        + 7 * np.maximum(light, 0)
+        + 5 * (1 - n[:, 2]) ** 3
+        + 2 * ventricular
+    )
+
+    # Pulse illumination
+
+    brightness += (
+
+        wave
+        * np.where(kinds >= 2, 7, 2)
+        + (kinds == 4) * 4
+    )
+
+    brightness = np.clip(
+        brightness,
+        0,
+        15
+    ).astype(int)
+
+    # Back-face removal
+
+    visible = np.flatnonzero(
+        n[:, 2] > -0.03
+    )
+
+    # Retain the nearest digit in each screen cell
+
+    cells = (
+
+        (Y[visible] // 8) * 300
+        + X[visible] // 6
+    )
+
+    order = np.lexsort(
+        (
+            -p[visible, 2],
+            cells
         )
+    )
 
-        shimmer = 0.5 + 0.5 * math.sin(
-            time * 1.5 + phase
-        )
+    unique = np.r_[
 
-        brightness = (
-            40 + lighting * 185 + shimmer * 25
-        ) * shade
+        True,
 
-        brightness += v_pulse * 18
-
-        size = 10.5 * perspective
-
-        current_digit = digit
-
-        if math.sin(time * 2 + phase) > 0.995:
-            current_digit = (
-                "0" if digit == "1" else "1"
-            )
-
-        scene.append((
-            rz,
-            current_digit,
-            px,
-            py,
-            size,
-            brightness
-        ))
-
-    return scene
-
-
-def calculate_orbits(time):
-
-    scene = []
-
-    ring_trigs = [
-        get_rot_trig(
-            0.30 + ring * 0.12,
-            time * 0.10,
-            -0.35 + ring * 0.18
-        )
-        for ring in range(3)
+        np.diff(cells[order]) != 0
     ]
 
-    for x, y, z, digit, ring in orbits:
+    visible = visible[
+        order[unique]
+    ]
 
-        rx, ry, rz = rotate_fast(x, y, z, ring_trigs[ring])
+    return X, Y, brightness, visible
 
-        px, py, perspective = project(
-            rx, ry, rz
+
+# ============================================================
+#                     DRAW BINARY HEART
+# ============================================================
+
+def draw_heart(surface, time, yaw):
+
+    X, Y, brightness, visible = calculate_heart(
+        time,
+        yaw
+    )
+
+    sprites = [
+
+        (
+
+            glyphs[
+                kinds[i],
+                brightness[i],
+                digits[i]
+            ],
+
+            (
+                int(X[i]) - 3,
+                int(Y[i]) - 6
+            )
         )
 
-        brightness = 45 + max(0, rz) * 22
+        for i in visible
+    ]
 
-        scene.append((
-            rz,
-            digit,
-            px,
-            py,
-            9 * perspective,
-            brightness
-        ))
-
-    return scene
-
-
-# -------------------- ECG Animation --------------------
-
-def ecg_wave(t):
-
-    t %= 1
-
-    return (
-        0.12 * math.exp(-((t - 0.15) / 0.05)**2)
-        - 0.20 * math.exp(-((t - 0.29) / 0.025)**2)
-        + 1.00 * math.exp(-((t - 0.34) / 0.018)**2)
-        - 0.35 * math.exp(-((t - 0.39) / 0.025)**2)
-        + 0.22 * math.exp(-((t - 0.62) / 0.08)**2)
+    surface.blits(
+        sprites,
+        False
     )
 
 
-def draw_ecg(time):
+# ============================================================
+#                      ECG ANIMATION
+# ============================================================
 
-    points = []
+def draw_ecg(surface, time):
 
-    for i in range(260):
+    beat = time * BPM / 60
 
-        x = CX - 130 + i
+    x = np.arange(230, 971)
 
-        phase = (
-            i / 130 - time * BPM / 60
+    phase = (
+
+        beat
+        - (970 - x) / 185
+    )
+
+    # P wave
+
+    p_wave = 6 * pulse(
+        phase, 0.10, 0.040
+    )
+
+    # Q wave
+
+    q_wave = -8 * pulse(
+        phase, 0.216, 0.017
+    )
+
+    # R wave
+
+    r_wave = 39 * pulse(
+        phase, 0.250, 0.014
+    )
+
+    # S wave
+
+    s_wave = -15 * pulse(
+        phase, 0.282, 0.021
+    )
+
+    # T wave
+
+    t_wave = 10 * pulse(
+        phase, 0.540, 0.070
+    )
+
+    ecg = (
+
+        p_wave
+        + q_wave
+        + r_wave
+        + s_wave
+        + t_wave
+    )
+
+    points = list(
+        zip(
+            x.tolist(),
+            (764 - ecg).tolist()
         )
-
-        y = HEIGHT - 75 - ecg_wave(phase) * 28
-
-        points.append((x, y))
+    )
 
     pygame.draw.aalines(
-        screen,
-        (155, 155, 155),
+        surface,
+        (70, 219, 228),
         False,
         points
     )
 
+    # Leading illuminated point
 
-# -------------------- Typography --------------------
+    pygame.draw.circle(
+        surface,
+        (215, 255, 255),
+        (
+            970,
+            int(764 - ecg[-1])
+        ),
+        3
+    )
 
-title_font = pygame.font.SysFont("consolas", 27)
-small_font = pygame.font.SysFont("consolas", 12)
 
-title = title_font.render(
-    "C A R D I A C",
-    True,
-    (230, 230, 230)
+# ============================================================
+#                      NEON BLOOM
+# ============================================================
+
+def apply_bloom(surface):
+
+    for factor in [5, 16]:
+
+        small = pygame.transform.smoothscale(
+
+            surface,
+
+            (
+                WIDTH // factor,
+                HEIGHT // factor
+            )
+        )
+
+        glow = pygame.transform.smoothscale(
+
+            small,
+
+            (
+                WIDTH,
+                HEIGHT
+            )
+        )
+
+        screen.blit(
+
+            glow,
+            (0, 0),
+
+            special_flags=pygame.BLEND_ADD
+        )
+
+
+# ============================================================
+#                    RENDERING SYSTEM
+# ============================================================
+
+layer = pygame.Surface(
+    (WIDTH, HEIGHT)
 )
 
-subtitle = small_font.render(
-    "THE ANATOMY OF LIFE",
-    True,
-    (115, 115, 115)
-)
 
-footer = small_font.render(
-    "72 BPM  /  BIOLOGICAL SIGNAL  /  01001100",
-    True,
-    (100, 100, 100)
-)
+def render(time, yaw, show_orbits):
+
+    # Background
+
+    screen.blit(
+        background,
+        (0, 0)
+    )
+
+    draw_stars(time)
+
+    # Clear luminous layer
+
+    layer.fill((0, 0, 0))
+
+    # Orbital particles
+
+    if show_orbits:
+
+        draw_orbits(
+            layer,
+            time
+        )
+
+    # Anatomical heart
+
+    draw_heart(
+        layer,
+        time,
+        yaw
+    )
+
+    # ECG waveform
+
+    draw_ecg(
+        layer,
+        time
+    )
+
+    # Neon lighting
+
+    apply_bloom(layer)
+
+    screen.blit(
+
+        layer,
+        (0, 0),
+
+        special_flags=pygame.BLEND_ADD
+    )
+
+    # Typography
+
+    draw_centered(
+        title,
+        43
+    )
+
+    draw_centered(
+        subtitle,
+        76
+    )
+
+    draw_centered(
+        footer,
+        810
+    )
+
+    pygame.display.flip()
 
 
-# -------------------- Main Animation --------------------
+# ============================================================
+#                      MAIN ANIMATION
+# ============================================================
 
 running = True
 paused = False
@@ -784,46 +1152,67 @@ fullscreen = False
 show_orbits = True
 
 time = 0.0
-smooth_v = 0.0
-smooth_a = 0.0
-smooth_ves = 0.0
+yaw = 0.0
+
 
 while running:
 
-    dt = min(clock.tick(FPS) / 1000, 0.05)
+    dt = clock.tick(FPS) / 1000
 
     for event in pygame.event.get():
 
         if event.type == pygame.QUIT:
+
             running = False
 
         elif event.type == pygame.KEYDOWN:
 
+            # Exit
+
             if event.key == pygame.K_ESCAPE:
+
                 running = False
 
+            # Pause animation
+
             elif event.key == pygame.K_SPACE:
+
                 paused = not paused
 
+            # Restart
+
             elif event.key == pygame.K_r:
+
                 time = 0.0
-                smooth_v = smooth_a = smooth_ves = 0.0
+                yaw = 0.0
+
+            # Toggle orbital particles
 
             elif event.key == pygame.K_o:
+
                 show_orbits = not show_orbits
 
+            # Screenshot
+
             elif event.key == pygame.K_s:
+
                 pygame.image.save(
                     screen,
                     "cardiac.png"
                 )
+
+                print("Screenshot saved!")
+
+            # Fullscreen
 
             elif event.key == pygame.K_f:
 
                 fullscreen = not fullscreen
 
                 flags = (
+
                     pygame.FULLSCREEN | pygame.SCALED
+
                     if fullscreen else 0
                 )
 
@@ -832,55 +1221,28 @@ while running:
                     flags
                 )
 
+    # Manual 3D rotation
+
+    keys = pygame.key.get_pressed()
+
+    yaw += (
+
+        keys[pygame.K_RIGHT]
+        - keys[pygame.K_LEFT]
+
+    ) * dt * 1.5
+
+    # Update animation
+
     if not paused:
+
         time += dt
-        target_v, target_a, target_ves = cardiac_pulse(time)
-        blend = 1.0 - math.exp(-dt * 14.0)
-        smooth_v += (target_v - smooth_v) * blend
-        smooth_a += (target_a - smooth_a) * blend
-        smooth_ves += (target_ves - smooth_ves) * blend
 
-    screen.blit(background, (0, 0))
-
-    draw_stars(time)
-
-    scene = calculate_heart(time, smooth_v, smooth_a, smooth_ves)
-
-    if show_orbits:
-        scene.extend(calculate_orbits(time))
-
-    scene.sort(key=lambda point: point[0])
-
-    for depth, digit, x, y, size, brightness in scene:
-
-        draw_digit(
-            digit,
-            x,
-            y,
-            size,
-            brightness
-        )
-
-    draw_ecg(time)
-
-    screen.blit(
-        title,
-        (CX - title.get_width() // 2, 35)
+    render(
+        time,
+        yaw,
+        show_orbits
     )
 
-    screen.blit(
-        subtitle,
-        (CX - subtitle.get_width() // 2, 75)
-    )
-
-    screen.blit(
-        footer,
-        (
-            CX - footer.get_width() // 2,
-            HEIGHT - 35
-        )
-    )
-
-    pygame.display.flip()
 
 pygame.quit()
